@@ -49,6 +49,7 @@ export type Provider = {
 
 export const PROVIDERS: Provider[] = [
   { id: 'chatgpt', name: 'ChatGPT', kind: 'cloud' },
+  { id: 'codex', name: 'Codex', kind: 'cloud' },
   { id: 'claude', name: 'Claude.ai', kind: 'cloud' },
   { id: 'gemini', name: 'Gemini', kind: 'cloud' },
   { id: 'perplexity', name: 'Perplexity', kind: 'cloud' },
