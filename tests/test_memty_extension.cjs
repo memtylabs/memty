@@ -84,7 +84,11 @@ test('dragging and selected-text review work on a ChatGPT-style page',
       '--disable-background-networking', '--no-proxy-server', '--remote-debugging-port=0', '--remote-allow-origins=*',
       `--user-data-dir=${profile}`, 'about:blank'];
     if (process.platform === 'linux') args.unshift('--no-sandbox');
-    const browser = spawn(chrome, args, { stdio: 'ignore', windowsHide: true });
+    // Chrome launches renderer/utility children.  Put the Linux process tree in
+    // its own group so teardown can stop all of it before removing the profile.
+    const browser = spawn(chrome, args, {
+      stdio: 'ignore', windowsHide: true, detached: process.platform !== 'win32'
+    });
     let client;
     try {
       const activePort = path.join(profile, 'DevToolsActivePort');
@@ -346,13 +350,26 @@ test('dragging and selected-text review work on a ChatGPT-style page',
       assert.equal(await evaluate(`window.__memtyMessages.filter((m) => m.type === 'extract').length`), 1);
     } finally {
       if (client) client.close();
-      browser.kill();
-      if (browser.exitCode === null) await Promise.race([new Promise((resolve) => browser.once('exit', resolve)), delay(3000)]);
       page.closeAllConnections();
       await new Promise((resolve) => page.close(resolve));
+      if (browser.exitCode === null) {
+        if (process.platform === 'win32') {
+          spawnSync('taskkill', ['/pid', String(browser.pid), '/t', '/f'],
+            { stdio: 'ignore', windowsHide: true });
+        } else {
+          try { process.kill(-browser.pid, 'SIGKILL'); } catch (error) {
+            if (error.code !== 'ESRCH') throw error;
+          }
+        }
+      }
+      if (browser.exitCode === null) {
+        await Promise.race([new Promise((resolve) => browser.once('exit', resolve)), delay(3000)]);
+      }
       // Only remove the temporary profile created by this test.
       if (path.dirname(path.resolve(profile)) === tempRoot && path.basename(profile).startsWith('memty-chrome-test-')) {
-        fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        // Chrome may finish flushing profile files just after its parent exits.
+        // Retry transient ENOTEMPTY/EBUSY failures rather than failing the test.
+        fs.rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
       }
     }
   });
