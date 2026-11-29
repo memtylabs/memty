@@ -136,6 +136,8 @@ const ICONS: Record<string, string> = {
   trash: 'M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6',
   lock: 'M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2ZM8 11V7a4 4 0 0 1 8 0v4',
   reset: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5',
+  sun: 'M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4M12 16a4 4 0 1 0 0-8a4 4 0 0 0 0 8',
+  moon: 'M20.5 15.5A8.5 8.5 0 0 1 8.5 3.5A8.5 8.5 0 1 0 20.5 15.5Z',
   info: 'M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0M12 16v-4M12 8h.01',
   arrowUp: 'M12 19V5M5 12l7-7 7 7',
   sparkles: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9ZM19 3v4M17 5h4',
@@ -257,11 +259,21 @@ export default function Workspace() {
   const [adding, setAdding] = useState(false);
   const [mobilePane, setMobilePane] = useState<'vault' | 'chat' | 'inspect'>('chat');
   const [itab, setItab] = useState<InspectorTab>('tour');
+  const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const transcriptRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => { setState(loadState() ?? freshState()); }, []);
   useEffect(() => { if (state) saveState(state); }, [state]);
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem('memty-demo-theme');
+      if (saved === 'light' || saved === 'dark') setTheme(saved);
+    } catch { /* storage unavailable */ }
+  }, []);
+  useEffect(() => {
+    try { window.localStorage.setItem('memty-demo-theme', theme); } catch { /* storage unavailable */ }
+  }, [theme]);
 
   const provider = PROVIDERS.find((p) => p.id === providerId) ?? PROVIDERS[0];
   const trusted = useMemo(() => new Set(state?.vault.trusted ?? []), [state?.vault.trusted]);
@@ -521,7 +533,7 @@ export default function Workspace() {
   const openTab = (t: InspectorTab) => { setItab(t); setMobilePane('inspect'); };
 
   return (
-    <div className="wx" data-pane={mobilePane}>
+    <div className="wx" data-pane={mobilePane} data-theme={theme}>
       {/* ── top bar ─────────────────────────────────────────── */}
       <header className="wx-top">
         <Link href="/" className="wx-home" aria-label="Memty home">
@@ -536,6 +548,15 @@ export default function Workspace() {
           <span className="wx-status"><Icon name="lock" size={13} /> Local only · nothing leaves this browser</span>
           <button type="button" className="wx-tour-chip" onClick={() => openTab('tour')} title="Open the guided tour">
             <Ring value={progress} /> Tour <b>{state.done.length}/{TASKS.length}</b>
+          </button>
+          <button
+            type="button"
+            className="wx-icon-btn wx-theme-toggle"
+            onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')}
+            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+            title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+          >
+            <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={15} />
           </button>
           <button type="button" className="wx-btn is-ghost" onClick={reset}><Icon name="reset" size={14} /> Reset</button>
           <Link className="wx-btn is-primary" href="/#install">Install Memty</Link>
