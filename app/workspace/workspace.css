@@ -423,6 +423,17 @@
 .wx-compose-wrap { padding: 0 28px 20px; }
 .wx-composer { border-radius: 18px; }
 .wx-theme-toggle { border-color: var(--border); }
+.wx-focus-toggle { min-width: 62px; }
+.wx-focus-toggle.is-on { color: var(--accent-2); border-color: rgba(148,136,255,.45); background: var(--accent-soft); }
+
+/* A quieter, writing-first view for people who only want to try the chat. */
+.wx[data-focus='true'] .wx-grid { grid-template-columns: minmax(0, 1fr); }
+.wx[data-focus='true'] .wx-side,
+.wx[data-focus='true'] .wx-insp { display: none; }
+.wx[data-focus='true'] .wx-thread,
+.wx[data-focus='true'] .wx-composer,
+.wx[data-focus='true'] .wx-disclaimer { max-width: 820px; }
+.wx[data-focus='true'] .wx-thread { padding-top: 48px; }
 
 .wx[data-theme='light'] {
   --bg: #f6f7f9;
@@ -464,6 +475,7 @@
 .wx[data-theme='light'] .wx-icon-btn:hover,
 .wx[data-theme='light'] .wx-tour-chip:hover,
 .wx[data-theme='light'] .wx-memty:hover { color: #262f3d; background-color: #f0f2f6; }
+.wx[data-theme='light'] .wx-focus-toggle.is-on { color: #3f358f; border-color: #bcb5fa; background: #eeecff; }
 .wx[data-theme='light'] .wx-btn.is-primary { color: #fff; background: #5548c8; }
 .wx[data-theme='light'] .wx-btn.is-primary:hover { background: #4438b2; }
 .wx[data-theme='light'] .wx-send { color: #fff; background: #5548c8; }
@@ -497,4 +509,7 @@
 
 @media (max-width: 1240px) {
   .wx-grid { grid-template-columns: 244px minmax(0, 1fr) 306px; }
+}
+@media (max-width: 760px) {
+  .wx-focus-toggle { display: none; }
 }

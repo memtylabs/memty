@@ -260,6 +260,7 @@ export default function Workspace() {
   const [mobilePane, setMobilePane] = useState<'vault' | 'chat' | 'inspect'>('chat');
   const [itab, setItab] = useState<InspectorTab>('tour');
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [focusMode, setFocusMode] = useState(false);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
 
@@ -533,7 +534,7 @@ export default function Workspace() {
   const openTab = (t: InspectorTab) => { setItab(t); setMobilePane('inspect'); };
 
   return (
-    <div className="wx" data-pane={mobilePane} data-theme={theme}>
+    <div className="wx" data-pane={mobilePane} data-theme={theme} data-focus={focusMode}>
       {/* ── top bar ─────────────────────────────────────────── */}
       <header className="wx-top">
         <Link href="/" className="wx-home" aria-label="Memty home">
@@ -541,11 +542,11 @@ export default function Workspace() {
           <span>Memty</span>
         </Link>
         <span className="wx-sep" aria-hidden="true">/</span>
-        <span className="wx-crumb">Demo workspace</span>
+        <span className="wx-crumb">Try Memty</span>
         <span className="wx-tag">Sandbox</span>
 
         <div className="wx-top-right">
-          <span className="wx-status"><Icon name="lock" size={13} /> Local only · nothing leaves this browser</span>
+          <span className="wx-status"><Icon name="lock" size={13} /> Private demo · stays in your browser</span>
           <button type="button" className="wx-tour-chip" onClick={() => openTab('tour')} title="Open the guided tour">
             <Ring value={progress} /> Tour <b>{state.done.length}/{TASKS.length}</b>
           </button>
@@ -557,6 +558,14 @@ export default function Workspace() {
             title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
           >
             <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={15} />
+          </button>
+          <button
+            type="button"
+            className={`wx-btn is-ghost wx-focus-toggle ${focusMode ? 'is-on' : ''}`}
+            onClick={() => setFocusMode((current) => !current)}
+            aria-pressed={focusMode}
+          >
+            {focusMode ? 'Show panels' : 'Focus'}
           </button>
           <button type="button" className="wx-btn is-ghost" onClick={reset}><Icon name="reset" size={14} /> Reset</button>
           <Link className="wx-btn is-primary" href="/#install">Install Memty</Link>
@@ -576,8 +585,8 @@ export default function Workspace() {
         <aside className="wx-pane wx-side" aria-label="Your vault">
           <div className="wx-side-head">
             <div>
-              <h2>Vault</h2>
-              <code>~/.memty/ledger.sqlite3</code>
+              <h2>Your memory</h2>
+              <code>Private on this device</code>
             </div>
             <button type="button" className={`wx-icon-btn ${adding ? 'is-on' : ''}`} onClick={() => setAdding((a) => !a)} aria-expanded={adding} title="New fact">
               <Icon name={adding ? 'x' : 'plus'} size={15} />
