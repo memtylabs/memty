@@ -47,6 +47,40 @@ const SAMPLE_REPLY = `Here’s the setup we agreed on for the storefront:
 
 We deploy to Vercel from the main branch. Want the checkout flow next?`;
 
+/**
+ * Starter questions for an empty assistant tab. Each one lines up with facts
+ * in `seedVault()` so the pasted context visibly matters: the database and
+ * deploy facts are PUBLIC, the client is CONFIDENTIAL ([private] on cloud
+ * tabs, readable on Ollama) and the March launch is INTERNAL.
+ */
+const SUGGESTED_PROMPTS: Record<string, string[]> = {
+  codex: [
+    'Which database and ORM should this migration target?',
+    'Write a deploy checklist for our setup.',
+    'Set up my editor config for this repo.',
+  ],
+  claude: [
+    'Reply to the client about the March launch.',
+    'Which database and ORM should this migration target?',
+    'Write a deploy checklist for our setup.',
+  ],
+  gemini: [
+    'Write a deploy checklist for our setup.',
+    'Plan the pricing launch for next quarter.',
+    'Which database and ORM should this migration target?',
+  ],
+  perplexity: [
+    'Is Neon a good fit for our database?',
+    'Compare Fly.io regions for our deploy target.',
+    'Reply to the client about the March launch.',
+  ],
+  ollama: [
+    'Reply to the client about the March launch.',
+    'What timezone should I schedule standups in?',
+    'Write a deploy checklist for our setup.',
+  ],
+};
+
 function welcome(provider: Provider): Message[] {
   return [
     {
@@ -521,6 +555,20 @@ export default function Workspace() {
     return ctx.title.toLowerCase().includes(q) || contextFacts(ctx).some((f) => `${slotLabel(f.slot)} ${f.value}`.toLowerCase().includes(q));
   });
   const messages = state.chats[provider.id] ?? [];
+  const suggestions = messages.some((m) => m.role === 'user') ? [] : SUGGESTED_PROMPTS[provider.id] ?? [];
+  const applySuggestion = (prompt: string) => {
+    // Keep a capsule that was already pasted; replace only the question.
+    setDraft((d) => {
+      const capsule = d.match(CAPSULE_RE)?.[0];
+      return capsule ? `${capsule}\n\n${prompt}` : prompt;
+    });
+    window.setTimeout(() => {
+      const box = composerRef.current;
+      if (!box) return;
+      box.focus();
+      box.setSelectionRange(box.value.length, box.value.length);
+    }, 0);
+  };
   const progress = Math.round((state.done.length / TASKS.length) * 100);
   const totalTokens = vault.facts.reduce((n, f) => n + Math.max(1, Math.ceil(`${slotLabel(f.slot)}: ${f.value}`.length / 4)), 0);
   const currentTask = TASKS.find((t) => !state.done.includes(t.id));
@@ -728,6 +776,18 @@ export default function Workspace() {
                   </div>
                 );
               })}
+              {suggestions.length > 0 && (
+                <div className="wx-suggest" role="group" aria-label="Suggested prompts">
+                  <span className="wx-suggest-label">Try asking</span>
+                  <div className="wx-suggest-list">
+                    {suggestions.map((prompt) => (
+                      <button key={prompt} type="button" className="wx-suggest-chip" onClick={() => applySuggestion(prompt)}>
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               {typing && (
                 <div className="wx-bot">
                   <BrandIcon id={provider.id} size={28} />
