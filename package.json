@@ -11,7 +11,8 @@
     "frontend:dev": "next dev -p 3001",
     "frontend:start": "node server.js",
     "typecheck": "tsc --noEmit",
-    "test:extension": "node --test tests/test_memty_extension.cjs tests/test_memty_background.cjs"
+    "test:extension": "node --test tests/test_memty_extension.cjs tests/test_memty_background.cjs",
+    "test:sim": "node --experimental-strip-types --no-warnings --test tests/test_memty_sim.mjs"
   },
   "dependencies": {
     "@google/generative-ai": "^0.5.0",
