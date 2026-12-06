@@ -274,7 +274,7 @@ with MemtyLedger(sys.argv[1]) as ledger:
                         await session.initialize()
                         tools = await session.list_tools()
                         self.assertEqual([tool.name for tool in tools.tools],
-                                         ["memty_sync", "memty_propose", "memty_drill"])
+                                         ["memty_namespaces", "memty_sync", "memty_propose", "memty_drill"])
                         for tool in tools.tools:  # the MCP Context is injected, never a tool argument
                             self.assertNotIn("ctx", tool.inputSchema.get("properties", {}))
                         templates = await session.list_resource_templates()

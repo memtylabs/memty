@@ -848,6 +848,65 @@ class MCPSecurityTests(VaultCase):
         fact = self.ledger.find("work.project", "db_password")
         self.assertEqual(fact["sensitivity"], "SECRET")
 
+    def test_namespaces_lists_counts_without_values(self):
+        self.ledger.record("repo.memty", "language", "Python")
+        reply = self.tool("memty_namespaces")
+        listed = {item["namespace"]: item for item in reply["namespaces"]}
+        self.assertEqual(sorted(listed), ["repo.memty", "work.project"])
+        # A cloud provider counts the PUBLIC and the (redacted) CONFIDENTIAL fact only.
+        self.assertEqual(listed["work.project"]["facts"], 2)
+        self.assertEqual(listed["repo.memty"]["facts"], 1)
+        self.assertIsInstance(listed["repo.memty"]["updated_at"], int)
+        for item in reply["namespaces"]:
+            self.assertEqual(set(item), {"namespace", "facts", "updated_at"})
+        blob = json.dumps(reply)
+        for leaked in [SECRET_VALUE, CONFIDENTIAL_VALUE, INTERNAL_VALUE, "VS Code", "Python",
+                       "db_password", "editor", "client", "roadmap", "language"]:
+            self.assertNotIn(leaked, blob)
+
+    def test_namespaces_counts_follow_the_configured_provider(self):
+        os.environ["MEMTY_PROVIDER"] = "ollama"
+        try:
+            reply = self.tool("memty_namespaces")
+        finally:
+            del os.environ["MEMTY_PROVIDER"]
+        self.assertEqual(reply["namespaces"], [
+            {"namespace": "work.project", "facts": 4,
+             "updated_at": max(f["updated_at"] for f in self.ledger.list(namespace="work.project"))}])
+
+    def test_namespace_hidden_from_the_provider_is_listed_with_zero(self):
+        self.ledger.record("ops.vault", "token", "rotate-me-weekly", sensitivity="SECRET")
+        listed = {item["namespace"]: item for item in self.tool("memty_namespaces")["namespaces"]}
+        self.assertEqual(listed["ops.vault"], {"namespace": "ops.vault", "facts": 0, "updated_at": None})
+
+    def test_forgotten_namespace_is_not_listed(self):
+        self.ledger.record("tmp.scratch", "note", "throwaway")
+        self.ledger.forget("tmp.scratch", "note")
+        names = [item["namespace"] for item in self.tool("memty_namespaces")["namespaces"]]
+        self.assertNotIn("tmp.scratch", names)
+
+    def test_recall_of_an_unknown_namespace_says_so_and_suggests(self):
+        self.ledger.record("repo.memty", "language", "Python")
+        reply = self.tool("memty_sync", namespace="memty")
+        self.assertEqual(reply["error"], "unknown_namespace")
+        self.assertEqual(reply["text"], "")
+        self.assertIn("repo.memty", reply["suggestions"])
+        self.assertIn("memty_namespaces", reply["message"])
+        reply = self.tool("memty_sync", namespace="work.projcet")
+        self.assertEqual(reply["suggestions"][0], "work.project")
+        self.assertNotIn(SECRET_VALUE, json.dumps(reply))
+        self.assertNotIn("Python", json.dumps(reply))
+
+    def test_recall_of_a_known_namespace_has_no_unknown_error(self):
+        self.ledger.record("repo.memty", "language", "Python")
+        reply = self.tool("memty_sync", namespace="repo.memty", query="language")
+        self.assertNotIn("error", reply)
+        self.assertIn("Python", reply["text"])
+        # Known but nothing this provider may see: empty, yet not "unknown".
+        self.ledger.record("ops.vault", "roadmap", "internal plan", sensitivity="INTERNAL")
+        reply = self.tool("memty_sync", namespace="ops.vault")
+        self.assertNotIn("error", reply)
+
 
 # ---------------------------------------------------------------------------
 # 9. Receipts and logs

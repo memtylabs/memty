@@ -136,6 +136,7 @@ Memty never edits another app's settings file itself. Each change goes through t
 
 Restart each client afterwards. The MCP server offers three tools:
 
+- **`memty_namespaces`** lists your namespaces with a fact count and last update time each, so an agent can pick the right one. It never returns slots or values.
 - **`memty_sync`** recalls a capsule of up to 120 tokens for a namespace. On your explicit request, it also saves facts.
 - **`memty_propose`** lets an agent suggest a fact it learned. New facts are saved as extracted; changes to existing facts wait in `memty inbox`.
 - **`memty_drill`** reads archived source text, and only for a genuinely local model.

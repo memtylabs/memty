@@ -2,6 +2,10 @@
 
 All notable changes to the `memty` package. This project follows [Semantic Versioning](https://semver.org/); while it is in 0.x, minor versions may change commands and options.
 
+## Unreleased
+
+- Add the `memty_namespaces` MCP tool. It lists namespaces with a fact count and last update time, without slots or values. Recalling a namespace that doesn't exist now returns `unknown_namespace` with close matches, instead of an empty capsule.
+
 ## 0.2.2 (unreleased)
 
 - Restrict unclassified summaries to local providers and respect provider restrictions when including them. Forgetting a fact also deletes its namespace summary and compacts its search index.

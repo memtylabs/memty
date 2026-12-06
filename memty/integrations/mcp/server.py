@@ -1,12 +1,13 @@
 """Compact MCP interface to the shared Memty ledger."""
 from __future__ import annotations
 
+import difflib
 import os
 
-from ...context.privacy import LocalRoutingRequired
+from ...context.privacy import LocalRoutingRequired, provider_allowed, provider_flags
 from ...vault.paths import default_user_id, default_vault_path
 from ...vault.ledger import (LOCAL_PROVIDERS, LockedSlot, MemtyLedger, TombstonedSlot,
-                             _SENSITIVITY_RANK)
+                             _SENSITIVITY_RANK, _normalize_namespace)
 from ...trust.receipts import log_blocked, log_served
 
 try:  # module level so FastMCP can resolve the ``ctx: Context`` annotation
@@ -16,6 +17,7 @@ except ImportError:  # pragma: no cover - create_server reports the missing depe
 
 MAX_SYNC_SLOTS = 25
 MAX_DRILL_CHARS = 4000
+MAX_NAMESPACE_SUGGESTIONS = 3
 
 
 def create_server(ledger: MemtyLedger):
@@ -25,6 +27,7 @@ def create_server(ledger: MemtyLedger):
         raise RuntimeError("MCP support requires: pip install memty") from error
     server = FastMCP("Memty", instructions=(
         "Call memty_sync with a namespace to recall memory; resources are not loaded automatically. "
+        "If you do not know which namespace to use, call memty_namespaces first instead of guessing. "
         "Save or forget only on explicit user request. When you verify a durable project fact on "
         "your own (from code, config or the user), call memty_propose: new facts are saved as "
         "extracted, and changes to existing facts wait in the user's inbox for approval. Call "
@@ -54,6 +57,38 @@ def create_server(ledger: MemtyLedger):
             return current["sensitivity"]
         return requested
 
+    def namespace_index() -> dict[str, dict]:
+        """Every namespace with live facts, counting only facts this provider may receive.
+
+        A namespace whose facts are all hidden from the provider is still listed, with
+        ``facts: 0`` and no ``updated_at``, so an agent reuses it instead of inventing a
+        near-duplicate. Names, counts and times are returned; slots and values never are.
+        """
+        trusted = {str(item).casefold() for item in (getattr(ledger, "trusted_providers", None) or ())}
+        provider_key, local, is_trusted = provider_flags(provider, trusted)
+        index: dict[str, dict] = {}
+        for fact in ledger.list():
+            entry = index.setdefault(fact["namespace"], {"facts": 0, "updated_at": None})
+            if fact["sensitivity"] == "SECRET" and not local:
+                continue
+            if not provider_allowed(fact, provider_key, is_trusted):
+                continue
+            entry["facts"] += 1
+            updated = fact.get("updated_at")
+            if updated is not None and (entry["updated_at"] is None or updated > entry["updated_at"]):
+                entry["updated_at"] = updated
+        return index
+
+    def close_namespaces(namespace: str, known) -> list[str]:
+        wanted = _normalize_namespace(namespace)
+        parts = set(wanted.split("."))
+        # Same last part or a shared part first ("memty" -> "repo.memty"), then fuzzy matches.
+        related = [name for name in sorted(known)
+                   if wanted and (name.rsplit(".", 1)[-1] == wanted.rsplit(".", 1)[-1]
+                                  or parts & set(name.split(".")))]
+        fuzzy = difflib.get_close_matches(wanted, sorted(known), n=MAX_NAMESPACE_SUGGESTIONS, cutoff=0.6)
+        return list(dict.fromkeys(related + fuzzy))[:MAX_NAMESPACE_SUGGESTIONS]
+
     def capsule(namespace: str, query: str = "", client: str | None = None) -> dict:
         try:
             result = ledger.context(query, provider=provider, namespace=namespace,
@@ -63,13 +98,33 @@ def create_server(ledger: MemtyLedger):
             return {"error": "local_routing_required", **error.as_dict()}
         if result["text"]:
             log_served(ledger, "mcp", provider, result, namespace=namespace, client=client)
-        return {"text": result["text"], "approx_tokens": result["approx_tokens"]}
+        reply = {"text": result["text"], "approx_tokens": result["approx_tokens"]}
+        if not result["text"] and namespace:
+            known = namespace_index()
+            if _normalize_namespace(namespace) not in known:
+                # An empty capsule from a misspelt namespace looks like "nothing saved"; say so.
+                reply.update({
+                    "error": "unknown_namespace", "namespace": namespace,
+                    "suggestions": close_namespaces(namespace, known),
+                    "message": (f"No memory is saved under namespace '{namespace}'. Call "
+                                "memty_namespaces to see the namespaces that exist."),
+                })
+        return reply
 
     @server.resource("memty://capsule/{namespace}")
     def memty_capsule(namespace: str) -> str:
         """Read the provider-filtered, 120-token namespace capsule."""
         import json
         return json.dumps(capsule(namespace), ensure_ascii=False)
+
+    @server.tool()
+    def memty_namespaces() -> dict:
+        """List the namespaces in the vault with a fact count and last update time each.
+
+        Counts include only facts this server's provider may receive; no slots or values
+        are returned. Use it to pick a namespace before calling memty_sync."""
+        index = namespace_index()
+        return {"namespaces": [{"namespace": name, **index[name]} for name in sorted(index)]}
 
     @server.tool()
     def memty_sync(namespace: str, action: str = "recall", query: str = "",

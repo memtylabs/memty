@@ -19,9 +19,12 @@ Ask the agent: “Use `memty_sync` to recall the `demo.project` namespace before
 
 | Tool | Purpose |
 | --- | --- |
+| `memty_namespaces` | List the namespaces in the vault, each with a fact count and last update time. No slots or values are returned. |
 | `memty_sync` | Recall a namespace; on explicit request, remember or forget a slot, or save a batch of up to 25 slots. |
 | `memty_propose` | Suggest a learned fact. New slots are saved as extracted; changes to existing or deleted slots go to the inbox. |
 | `memty_drill` | Read a bounded excerpt of an archived source for a slot, only when configured for a local provider. |
+
+An agent that doesn't know which namespace to use should call `memty_namespaces` first. Counts include only the facts the configured provider may receive (a CONFIDENTIAL fact counts, because it is sent as `[private]`). A namespace whose facts are all hidden from the provider, for example one holding only SECRET facts on a cloud provider, is still listed with `facts: 0` and no `updated_at`, so an agent reuses it instead of creating a near-duplicate. Recalling a namespace that doesn't exist returns `error: unknown_namespace` with up to three close matches in `suggestions`, rather than an empty capsule that looks like "nothing saved".
 
 Review proposed changes with `memty inbox`, then `memty approve ID` or `memty reject ID`. Check the actual IDs shown; they are not list positions.
 
