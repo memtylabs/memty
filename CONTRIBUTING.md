@@ -60,6 +60,9 @@ python -m unittest discover -s tests -p 'test_memty*.py'
 # Browser extension checks (Node.js and a local Chrome or Chromium installation required)
 npm ci
 npm run test:extension
+
+# Demo simulation library (lib/memty-sim.ts); needs Node.js 22.6+, no install
+npm run test:sim
 ```
 
 For browser changes, state which websites and browsers you actually checked; local fixtures do not prove compatibility with live third-party sites. For benchmark work, distinguish estimated tokens from provider-reported usage, identify the fixture and models, include full methodology, and do not generalize from a single task or simulated baseline. Live provider tests may cost money and are optional unless needed for the specific change; never put keys or real conversations in results. For the web workspace, consult the relevant frontend or backend guide and report the checks you ran.
