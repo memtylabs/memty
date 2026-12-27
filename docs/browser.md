@@ -19,7 +19,9 @@ Pairing trusts the first extension that connects; install the extension from you
 
 ## Save and reuse memory
 
-Select text in a chat and choose **Save to Memty**, or use **Save** on the Memty pill. Check the suggested namespace and every proposed fact; edit or untick anything you do not want, then save. Each reviewed save forms a context.
+Select text and choose **Save to Memty** to review facts from that passage. With no selection, **Save** on the Memty pill reads the chat turns loaded on the page and prioritizes rules, decisions, and settings. Check the suggested namespace and edit or untick proposed facts before saving. Each reviewed save forms a context.
+
+When reviewing a chat, you can also refresh the project's local rolling summary. This replaces the existing summary with a compact view of confirmed public facts in that project. Memty does not archive the raw conversation during the save.
 
 Choose **Memty** on the pill or press `Alt+M`, select a context, and inspect the text inserted into the prompt before sending. Size and privacy limits can leave facts out. Drag the pill by its grip to move it; double-click the grip to reset its position.
 

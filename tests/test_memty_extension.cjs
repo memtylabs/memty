@@ -145,7 +145,8 @@ test('dragging and selected-text review work on a ChatGPT-style page',
           return realAttachShadow.call(this, this.dataset.memtyBridge ? {...init, mode: 'open'} : init);
         };
       `);
-      const inject = () => evaluate(contentScript);
+      const inject = () => evaluate(contentScript.replace("const CHAT_TURNS = {",
+        'const CHAT_TURNS = { "127.0.0.1": chatgptTurns,'));
       const rect = () => evaluate(`(() => {
         const root = document.querySelector('[data-memty-bridge]')?.shadowRoot;
         const bar = root?.querySelector('.bar');
@@ -459,6 +460,48 @@ test('dragging and selected-text review work on a ChatGPT-style page',
         delete window.__extractResult;
         delete window.__saveResult;
       `);
+
+      // A short selection takes priority. Unselected Save then reviews both chat turns.
+      const scopeStart = await evaluate(`window.__memtyMessages.filter((m) => m.type === 'extract').length`);
+      await evaluate(`(() => {
+        const answer = document.querySelector('#answer');
+        answer.dataset.messageAuthorRole = 'assistant';
+        answer.insertAdjacentHTML('beforebegin', '<p data-message-author-role="user">Never log customer data.</p>');
+        answer.insertAdjacentHTML('beforeend', '<p id="short-fact">Redis</p><button>Regenerate response</button>');
+        const selection = getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(document.querySelector('#short-fact'));
+        selection.removeAllRanges(); selection.addRange(range);
+        document.querySelector('[data-memty-bridge]').shadowRoot.querySelector('.save').click();
+      })()`);
+      const shortExtract = await until(() => evaluate(`window.__memtyMessages.filter((m) => m.type === 'extract')[${scopeStart}]`),
+        Boolean, 'short selection');
+      assert.equal(shortExtract.text, 'Redis');
+      assert.equal(shortExtract.conversation, false);
+      await until(() => evaluate(`!document.querySelector('[data-memty-bridge]').shadowRoot.querySelector('.card').hidden`),
+        Boolean, 'short selection review');
+      await evaluate(`(() => {
+        const root = document.querySelector('[data-memty-bridge]').shadowRoot;
+        root.querySelector('.card .row button').click();
+        getSelection().removeAllRanges();
+        root.querySelector('.save').click();
+      })()`);
+      const chatExtract = await until(() => evaluate(`window.__memtyMessages.filter((m) => m.type === 'extract')[${scopeStart + 1}]`),
+        Boolean, 'loaded conversation');
+      assert.equal(chatExtract.conversation, true);
+      assert.match(chatExtract.text, /Never log customer data/);
+      assert.match(chatExtract.text, /Keep the cache local/);
+      assert.doesNotMatch(chatExtract.text, /Regenerate response/);
+      await until(() => evaluate(`!document.querySelector('[data-memty-bridge]').shadowRoot.querySelector('.card').hidden`),
+        Boolean, 'conversation review');
+      const disabled = await evaluate(`(() => {
+        const root = document.querySelector('[data-memty-bridge]').shadowRoot;
+        root.querySelector('.fact input[type=checkbox]').click();
+        const disabled = root.querySelector('.card .primary').disabled;
+        root.querySelector('.card .row button').click();
+        return disabled;
+      })()`);
+      assert.equal(disabled, true);
 
       const extractCountBefore = await evaluate(`window.__memtyMessages.filter((m) => m.type === 'extract').length`);
       await evaluate(`(() => { const answer = document.querySelector('#answer'); answer.textContent = 'word '.repeat(10001);

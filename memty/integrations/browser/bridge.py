@@ -401,7 +401,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
                 text = str(body.get("text", ""))
                 if not text.strip() or len(text) > MAX_INPUT_CHARS:
                     raise ValueError(f"text must be 1-{MAX_INPUT_CHARS} characters")
-                self._send(HTTPStatus.OK, extract_facts(text))
+                self._send(HTTPStatus.OK, extract_facts(text, conversation=body.get("conversation") is True))
             elif url.path == "/facts":
                 self._save(body)
             elif url.path == "/facts/update":
@@ -643,7 +643,8 @@ class BridgeHandler(BaseHTTPRequestHandler):
         if separate and not confirmed:
             raise ValueError("a separate context must be reviewed and confirmed")
         if separate:
-            self._send(HTTPStatus.OK, self.server.ledger.record_context(namespace, facts))
+            self._send(HTTPStatus.OK, self.server.ledger.record_context(
+                namespace, facts, update_summary=body.get("update_summary") is True))
             return
         # A save never lowers a slot's sensitivity: a new value for a private slot stays private.
         try:

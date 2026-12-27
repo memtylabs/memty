@@ -124,7 +124,9 @@ async function handle(message, sender) {
   }
   if (message.type === "extract") {
     // A local Ollama model may need a while; heuristics answer instantly.
-    return call("/extract", { method: "POST", body: JSON.stringify({ text: String(message.text || "") }) }, 25000);
+    return call("/extract", { method: "POST", body: JSON.stringify({
+      text: String(message.text || ""), conversation: message.conversation === true,
+    }) }, 25000);
   }
   if (message.type === "save") {
     // The user reviewed and approved these in the card, so they count as confirmed.
@@ -132,7 +134,7 @@ async function handle(message, sender) {
     const result = await call("/facts", {
       method: "POST",
       body: JSON.stringify({ namespace: selected, facts: message.facts, source: provider,
-        confirmed: true, separate_context: true }),
+        confirmed: true, separate_context: true, ...(message.update_summary === true && { update_summary: true }) }),
     });
     if (result.saved?.length) await chrome.storage.local.set({ namespace: selected });
     return result;
