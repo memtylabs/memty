@@ -25,6 +25,7 @@ from ..vault.tokens import estimate_tokens, truncate_tokens
 MAX_FACTS = 25
 MAX_INPUT_CHARS = 50_000
 MAX_CODE_FACTS = 2
+MAX_CONVERSATION_FACTS = 12
 
 _BULLET = re.compile(r"^\s*(?:[-*•●▪]|\d{1,2}[.)])\s+(.*\S)\s*$")
 # No "=" separator: "conn = sqlite3.connect(...)" is code, not a fact.
@@ -52,6 +53,13 @@ _CODE_EXT = (r"(?:py|js|mjs|cjs|ts|tsx|jsx|json|md|html|css|scss|sql|toml|ya?ml|
 _PATH = re.compile(r"^(?:[\w.~@-]+[/\\])+[\w.@-]+/?$|^[\w.-]+\.%s$" % _CODE_EXT, re.I)
 _FILE_KEY = re.compile(r"\b(?:file|files|path|script|module)\b", re.I)
 _ACTION_START = re.compile(r"^(?:use|keep|avoid|never|always|require|allow|reject|disable|enable|prefer|choose)\b", re.I)
+_DURABLE = re.compile(
+    r"\b(?:decided|agreed|require[sd]?|must(?: not)?|should not|never|always|prefer|"
+    r"only if|at least|at most|defaults? to|cannot|does not support)\b", re.I)
+_CHAT_FILLER = re.compile(
+    r"^(?:thanks|thank you|sure|absolutely|you're welcome|you.re right|"
+    r"let me know|feel free|happy to help|here(?:'s| is| are)|"
+    r"for example|for instance|suppose|imagine|hypothetically)\b", re.I)
 _DEFINES = [
     re.compile(r"^\s*(?:async\s+)?def\s+(\w+)", re.M),
     re.compile(r"^\s*(?:export\s+)?(?:default\s+)?class\s+(\w+)", re.M),
@@ -319,7 +327,7 @@ def _split_value(value: str) -> tuple[list[str], bool]:
     return parts, omitted
 
 
-def _extract_heuristic(text: str, max_facts: int) -> tuple[list[dict], list[str]]:
+def _extract_heuristic(text: str, max_facts: int, *, conversation: bool = False) -> tuple[list[dict], list[str]]:
     original = str(text)
     warnings: list[str] = []
     if len(original) > MAX_INPUT_CHARS:
@@ -332,12 +340,23 @@ def _extract_heuristic(text: str, max_facts: int) -> tuple[list[dict], list[str]
         warnings.append("Some code blocks were not summarized; check the original text.")
     text = _FENCE.sub("\n", text)
     lines = text.splitlines()
-    if _mostly_code(lines):  # the user selected a raw code sample
+    if not conversation and _mostly_code(lines):  # the user selected a raw code sample
         fact = summarize_code(text)
         if not fact:
             warnings.append("The selected code could not be summarized; check the original text.")
         return ([fact][:max_facts] if fact else []), warnings
     candidates = _candidates(lines)
+    if conversation:
+        candidates = [candidate for candidate in candidates if not _CHAT_FILLER.match(_clean(candidate))]
+        # Rank durable rules and labelled settings ahead of incidental prose.
+        # Sort stably so equally important facts keep their order in the conversation.
+        def priority(candidate: str) -> int:
+            clean = _clean(candidate)
+            if _ACTION_START.match(clean) or _DURABLE.search(clean):
+                return 2
+            return int(bool(_KEY_VALUE.match(clean)))
+
+        candidates.sort(key=priority, reverse=True)
     facts: list[dict] = []
     seen_slots: set[str] = set()
     seen_values: set[tuple[str, str]] = set()
@@ -374,7 +393,10 @@ def _extract_heuristic(text: str, max_facts: int) -> tuple[list[dict], list[str]
     if omitted_word:
         warnings.append("An individual word or identifier was too long to save; check the original selection.")
     if len(facts) > max_facts:
-        warnings.append(f"Only the first {max_facts} proposed facts are shown. Select the remaining text separately.")
+        if conversation:
+            warnings.append(f"Showing up to {max_facts} facts, prioritizing rules and decisions. Select a passage to review more.")
+        else:
+            warnings.append(f"Only the first {max_facts} proposed facts are shown. Select the remaining text separately.")
     return facts[:max_facts], warnings
 
 
@@ -388,6 +410,8 @@ def _extract_ollama(text: str, model: str, *, host: str = "http://127.0.0.1:1143
     """Ask a local model for facts, then enforce the ledger's size limits."""
     prompt = ("Extract up to %d durable, atomic facts from the text as JSON: "
               '{"facts": [{"slot": "short_snake_case_key", "value": "one self-contained fact under 25 words"}]}. '
+              "Prioritize confirmed decisions, rules, constraints, and settings over incidental details. "
+              "Skip hypothetical examples, unchosen alternatives, and offers to help. "
               "Each fact states one thing (a decision, preference, tool, name, number, or date) and "
               "makes sense on its own. Preserve important conditions, negations, numbers and context; "
               "split a long decision into related facts rather than cutting off its ending. "
@@ -440,12 +464,13 @@ def _flag_credentials(facts: list[dict]) -> list[dict]:
     return facts
 
 
-def extract_facts(text: str, *, max_facts: int = MAX_FACTS) -> dict:
+def extract_facts(text: str, *, max_facts: int = MAX_FACTS, conversation: bool = False) -> dict:
     """Return ``{"facts": [...], "method": "ollama" | "heuristic"}``."""
+    limit = max(0, min(int(max_facts), MAX_CONVERSATION_FACTS if conversation else MAX_FACTS))
     model = os.getenv("MEMTY_OLLAMA_MODEL", "").strip()
     if model:
         try:
-            facts, warnings = _extract_ollama(text, model, max_facts=max(0, min(int(max_facts), MAX_FACTS)),
+            facts, warnings = _extract_ollama(text, model, max_facts=limit,
                                               host=os.getenv("MEMTY_OLLAMA_HOST", "http://127.0.0.1:11434"))
             if facts:
                 result = {"facts": _flag_credentials(facts), "method": "ollama"}
@@ -454,7 +479,7 @@ def extract_facts(text: str, *, max_facts: int = MAX_FACTS) -> dict:
                 return result
         except (OSError, ValueError, KeyError, TypeError):
             pass  # Ollama not running or returned junk: fall back to heuristics.
-    facts, warnings = _extract_heuristic(text, max(0, min(int(max_facts), MAX_FACTS)))
+    facts, warnings = _extract_heuristic(text, limit, conversation=conversation)
     result = {"facts": _flag_credentials(facts), "method": "heuristic"}
     if warnings:
         result["warnings"] = warnings

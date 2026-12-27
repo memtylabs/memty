@@ -37,8 +37,15 @@ test('browser saves create separate contexts and retrieval selects one namespace
   assert.equal(saved.namespace, 'repo.memty');
   assert.equal(saved.confirmed, true);
   assert.equal(saved.separate_context, true);
+  assert.equal("update_summary" in saved, false);
   assert.equal(settings.namespace, 'repo.memty');
   await assert.rejects(context.handle({ type: 'save', namespace: 'bad name', facts: [] }, sender), /namespace/);
+
+  await context.handle({ type: 'extract', text: 'Never log customer data.', conversation: true }, sender);
+  assert.equal(JSON.parse(requests.at(-1).options.body).conversation, true);
+  await context.handle({ type: 'save', namespace: 'repo.memty', update_summary: true,
+    facts: [{ slot: 'logging_rule', value: 'Never log customer data.' }] }, sender);
+  assert.equal(JSON.parse(requests.at(-1).options.body).update_summary, true);
 
   await context.handle({ type: 'contexts' }, sender);
   const listing = new URL(requests.at(-1).url);

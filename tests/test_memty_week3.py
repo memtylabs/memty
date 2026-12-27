@@ -22,6 +22,15 @@ EXT = "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
 
 
 class ExtractTests(unittest.TestCase):
+    def test_conversation_extraction_prioritizes_rules_over_earlier_prose(self):
+        text = ("Thanks for the update.\n\n" + "\n\n".join(f"An incidental detail appeared in turn {i}." for i in range(20))
+                + "\n\n- Never store passwords in logs.\n- Database: PostgreSQL 16")
+        with patch.dict(os.environ, {"MEMTY_OLLAMA_MODEL": ""}):
+            facts = extract_facts(text, conversation=True)["facts"]
+        self.assertEqual(len(facts), 12)
+        self.assertEqual([f["value"] for f in facts[:2]], ["Never store passwords in logs.", "PostgreSQL 16"])
+        self.assertFalse(any("Thanks" in f["value"] for f in facts))
+
     def test_titles_prefer_acronyms_entities_and_inline_identifiers(self):
         facts = extract_heuristic("- You pointed out a critical issue: MCP tools and JSON responses burn extra tokens.\n"
                                   "- The `memty_sync` function carries the MCP schema.\n"
@@ -264,6 +273,25 @@ class BridgeTests(unittest.TestCase):
         if os.name != "nt":
             self.assertEqual(path.stat().st_mode & 0o077, 0)
         self.assertNotEqual(load_or_create_token(self.ledger.path, rotate=True), self.token)
+
+    def test_reviewed_chat_can_refresh_a_summary_from_confirmed_public_facts(self):
+        self.ledger.set_summary("work.project", "Existing summary.")
+        body = {"namespace": "work.project", "confirmed": True, "separate_context": True,
+                "facts": [{"slot": "database", "value": "PostgreSQL 16"},
+                          {"slot": "api_key", "value": "synthetic-key-for-testing"}]}
+        self.assertEqual(self.request("POST", "/facts", body)[0], 200)
+        self.assertEqual(self.ledger.summary("work.project")["summary_text"], "Existing summary.")
+
+        body["facts"] = [{"slot": "deploy", "value": "Deploy to the staging region."}]
+        status, result, _ = self.request("POST", "/facts", {**body, "update_summary": True})
+        self.assertEqual(status, 200)
+        self.assertTrue(result["summary_updated"])
+        summary = self.ledger.summary("work.project")["summary_text"]
+        self.assertIn("deploy: Deploy to the staging region.", summary)
+        self.assertIn("database: PostgreSQL 16", summary)
+        self.assertIn("editor: VS Code", summary)
+        self.assertNotIn("synthetic-key-for-testing", summary)
+        self.assertNotIn("Acme Corp", summary)
 
     def test_start_rejects_a_bridge_for_a_different_vault_or_user(self):
         from memty.integrations.browser.bridge import start_background

@@ -12,7 +12,7 @@ Use your local Memty vault in Perplexity, ChatGPT, Claude.ai, and Gemini. The ex
   [/Memty]
   ```
 
-- **Select any text** in an answer and a **＋ Save to Memty** bubble appears above it. **＋ Save** on the pill does the same for your selection, or for the latest answer if nothing is selected. Memty proposes facts on your machine. Compare them with the original text in the review panel, then edit or untick them before saving. Each save becomes its own context, even when another context has facts with the same titles. Long passages may be split into related parts; the panel warns when a limit leaves content out.
+- **Select text** and choose **＋ Save to Memty** to review facts from that passage. Without a selection, **＋ Save** reviews the chat turns loaded on the page and prioritizes rules, decisions, and settings. Compare the proposed facts with the source, then edit or untick them. Each reviewed save creates its own context. When reviewing a chat, you can also replace the project's local rolling summary with one built from confirmed public facts.
   - Headings, questions, and Memty blocks you pasted earlier are ignored.
   - Bare file paths are combined into one `files` fact.
   - Code is never saved. Each code block becomes one summary fact, for example `JavaScript code in content.js defines injectCapsule, saveFacts`.
@@ -54,7 +54,7 @@ Click **☰** on the pill, or the extension icon, to open **Your Memty facts**. 
 
 ## Known limits
 
-- Chat sites change their page structure often. The prompt-box and answer selectors in `content.js` are best effort. If **＋ Save** can't find the answer, select the text you want instead.
+- Chat sites change their page structure often. The prompt and chat selectors in `content.js` work on a best effort basis. If **＋ Save** can't find the conversation, select the text you want instead.
 - Older facts that were saved without context information appear individually. Facts overwritten before context separation cannot be reconstructed as a complete past selection.
 - To stop the bridge, run `memty serve --stop`.
 

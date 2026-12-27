@@ -599,7 +599,7 @@ class MemtyLedger:
             db.execute("COMMIT")
         return self.get(memory_id)  # type: ignore[return-value]
 
-    def record_context(self, namespace: str, facts: list[dict]) -> dict[str, Any]:
+    def record_context(self, namespace: str, facts: list[dict], *, update_summary: bool = False) -> dict[str, Any]:
         """Atomically save one reviewed selection without replacing another context."""
         namespace = _normalize_namespace(namespace)
         if not isinstance(facts, list) or not 1 <= len(facts) <= 25:
@@ -659,9 +659,11 @@ class MemtyLedger:
                 except sqlite3.IntegrityError as error:
                     raise ValueError("could not create a distinct context; please retry") from error
                 saved.append({"slot": actual_slot, "version": 1, "sensitivity": sensitivity})
+            summary_updated = update_summary and self._refresh_context_summary(db, namespace, now)
             db.execute("COMMIT")
         secret_count = sum(1 for item in saved if item.get("sensitivity") == "SECRET")
-        return {"namespace": namespace, "context_id": batch, "saved": saved, "skipped": [], "secrets": secret_count}
+        return {"namespace": namespace, "context_id": batch, "saved": saved, "skipped": [], "secrets": secret_count,
+                "summary_updated": summary_updated}
 
     def get(self, memory_id: str, *, include_embedding: bool = False) -> dict[str, Any] | None:
         with self._connect() as db:
@@ -886,6 +888,48 @@ class MemtyLedger:
     # ------------------------------------------------------------------
     # Rolling summaries
     # ------------------------------------------------------------------
+    def _refresh_context_summary(self, db: sqlite3.Connection, namespace: str, now: int) -> bool:
+        """Rebuild the local summary from active, unrestricted confirmed facts."""
+        rows = db.execute("""
+            SELECT slot, value, sensitivity, allowed_providers, blocked_providers, ephemeral_redaction
+              FROM atomic_facts
+             WHERE user_id=? AND namespace=? AND tombstone=0
+               AND verification_state IN ('USER_CONFIRMED', 'SPEC_LOCKED')
+             ORDER BY updated_at DESC, slot
+        """, (self.user_id, namespace))
+        lines: list[str] = []
+        seen: set[str] = set()
+        for row in rows:
+            slot = _CONTEXT_SLOT_SUFFIX.sub("", row["slot"])
+            value = row["value"]
+            if slot in seen:
+                continue
+            seen.add(slot)
+            if (row["sensitivity"] != "PUBLIC" or row["ephemeral_redaction"]
+                    or _json_list(row["allowed_providers"]) or _json_list(row["blocked_providers"])
+                    or looks_like_credential(value, slot)):
+                continue
+            line = f"{slot}: {value}"
+            if estimate_tokens("\n".join([*lines, line])) <= SUMMARY_TOKEN_LIMIT:
+                lines.append(line)
+        if not lines:
+            return False
+        text = "\n".join(lines)
+        self._write_summary(db, namespace, text, estimate_tokens(text), None, now)
+        return True
+
+    def _write_summary(self, db: sqlite3.Connection, namespace: str, text: str,
+                       tokens: int, encoded: bytes | None, now: int) -> None:
+        db.execute("""
+            INSERT INTO rolling_summaries(user_id,namespace,summary_text,token_count,embedding,updated_at)
+            VALUES(?,?,?,?,?,?)
+            ON CONFLICT(user_id,namespace) DO UPDATE SET
+                summary_text=excluded.summary_text,
+                token_count=excluded.token_count,
+                embedding=excluded.embedding,
+                updated_at=excluded.updated_at
+        """, (self.user_id, namespace, text, tokens, encoded, now))
+
     def set_summary(self, namespace: str, text: str, *,
                     embedding: list[float] | None = None) -> dict[str, Any]:
         namespace = _normalize_namespace(namespace)
@@ -898,15 +942,7 @@ class MemtyLedger:
         encoded = pack_vector(embedding) if embedding is not None else None
         now = _utc_now_ms()
         with self._connect() as db:
-            db.execute("""
-                INSERT INTO rolling_summaries(user_id,namespace,summary_text,token_count,embedding,updated_at)
-                VALUES(?,?,?,?,?,?)
-                ON CONFLICT(user_id,namespace) DO UPDATE SET
-                    summary_text=excluded.summary_text,
-                    token_count=excluded.token_count,
-                    embedding=excluded.embedding,
-                    updated_at=excluded.updated_at
-            """, (self.user_id, namespace, text, tokens, encoded, now))
+            self._write_summary(db, namespace, text, tokens, encoded, now)
         return {"namespace": namespace, "summary_text": text, "token_count": tokens, "updated_at": now}
 
     def summarize_namespace(self, namespace: str, *, max_tokens: int = SUMMARY_TOKEN_LIMIT,

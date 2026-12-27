@@ -1,7 +1,7 @@
 // Memty Bridge content script.
 // ⚡ Memty / Alt+M   -> add your saved facts to the prompt as readable bullets (visible, editable).
 // Select text        -> a "+ Save to Memty" bubble appears; facts are proposed, you edit, then save.
-// + Save             -> same, for the latest answer when nothing is selected.
+// + Save             -> review facts from the loaded chat when nothing is selected.
 // The pill can be dragged anywhere (double-click the grip to reset). Network calls go
 // through background.js; this script never sees the pairing token.
 (() => {
@@ -27,17 +27,17 @@
     'div[contenteditable="true"][role="textbox"]',
     "textarea",
   ];
-  // Best-effort answer selectors; a text selection always takes priority.
-  const ANSWERS = {
-    "chatgpt.com": '[data-message-author-role="assistant"]',
-    "chat.openai.com": '[data-message-author-role="assistant"]',
-    "claude.ai": '[data-testid="assistant-message"], .font-claude-response, .font-claude-message',
-    "gemini.google.com": "model-response message-content, model-response",
-    "www.perplexity.ai": ".prose",
-    "perplexity.ai": ".prose",
+  const chatgptTurns = '[data-message-author-role="user"], [data-message-author-role="assistant"]';
+  const perplexityTurns = "main h1, main .prose";
+  const CHAT_TURNS = {
+    "chatgpt.com": chatgptTurns,
+    "chat.openai.com": chatgptTurns,
+    "claude.ai": '[data-testid="user-message"], [data-testid="assistant-message"], .font-claude-response, .font-claude-message',
+    "gemini.google.com": "user-query, model-response",
+    "www.perplexity.ai": perplexityTurns,
+    "perplexity.ai": perplexityTurns,
   };
   const POS_KEY = `memtyPos:${location.hostname}`;
-  const MIN_SELECTION = 12;
   const MAX_SELECTION_CHARS = 50_000;
 
   const host = document.createElement("div");
@@ -110,6 +110,7 @@
       .row button { padding:8px 14px; border-radius:8px; color:#374151; background:#f3f4f6; }
       .row button.primary { color:#fff; background:#4f46e5; }
       .row button.primary:hover { background:#4338ca; }
+      .row button.primary:disabled { background:#e5e7eb; color:#4b5563; cursor:default; }
       .toast { position:fixed; right:16px; bottom:16px; max-width:360px; background:#111827; color:#fff;
                padding:10px 14px; border-radius:10px; font:13px/1.35 system-ui,sans-serif;
                box-shadow:0 8px 24px rgba(0,0,0,.3); border-left:4px solid #7c3aed; }
@@ -325,6 +326,12 @@
     const sandbox = document.createElement("div");
     sandbox.style.cssText = "position:fixed;left:-99999px;top:0;width:800px;white-space:normal;";
     sandbox.append(content);
+    sandbox.querySelectorAll("iframe, frame, object, embed, img, video, audio, source, link, script, style").forEach((node) => node.remove());
+    sandbox.querySelectorAll('button, input, textarea, select, [contenteditable], [role="button"], script, style, [hidden], [aria-hidden="true"]').forEach((node) => {
+      // Some sites put the entire code block inside a widget with its own ARIA.
+      if (node.matches("pre") || node.querySelector("pre")) return;
+      node.remove();
+    });
     for (const pre of sandbox.querySelectorAll("pre")) {
       const code = pre.querySelector("code") || pre;
       const lang = (code.className.match(/language-([\w+#-]+)/) || [])[1] || "";
@@ -347,19 +354,40 @@
     return text.trim();
   }
 
-  function selectionText() {
-    const selection = window.getSelection();
-    if (!selection || selection.isCollapsed || !selection.rangeCount) return "";
-    const anchor = selection.anchorNode?.parentElement;
-    if (anchor && (anchor.closest('[contenteditable="true"], textarea') || anchor === host)) return "";
-    if (String(selection).trim().length < MIN_SELECTION) return "";
-    return readable(selection.getRangeAt(0).cloneContents());
+  function selectedRange(selection = window.getSelection()) {
+    if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
+    const range = selection.getRangeAt(0);
+    for (const endpoint of [range.startContainer, range.endContainer]) {
+      const el = endpoint.nodeType === Node.ELEMENT_NODE ? endpoint : endpoint.parentElement;
+      if (el === host || el?.closest('[contenteditable="true"], textarea')) return null;
+    }
+    return String(selection).trim() ? range : null;
   }
 
-  function latestAnswer() {
-    const selector = ANSWERS[location.hostname];
+  function selectionText() {
+    const range = selectedRange();
+    return range ? readable(range.cloneContents()) : "";
+  }
+
+  function loadedConversation() {
+    const selector = CHAT_TURNS[location.hostname];
     const nodes = selector ? [...document.querySelectorAll(selector)].filter(visible) : [];
-    return nodes.length ? readable(nodes[nodes.length - 1].cloneNode(true)) : "";
+    const turns = [];
+    let remaining = MAX_SELECTION_CHARS;
+    let truncated = false;
+    for (const node of nodes.reverse()) {
+      if (node.parentElement?.closest(selector)) continue;
+      const text = readable(node.cloneNode(true));
+      if (!text) continue;
+      if (text.length > remaining) {
+        truncated = true;
+        if (!turns.length) continue;
+        break;
+      }
+      turns.push(text);
+      remaining -= text.length + 2;
+    }
+    return { text: turns.reverse().join("\n\n"), truncated };
   }
 
   // ---------------------------------------------------------------- actions
@@ -444,7 +472,7 @@
   }
   const toSlot = (title) => title.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 48);
 
-  function review(facts, source, original, warnings = [], namespaceInfo = {}) {
+  function review(facts, source, original, warnings, namespaceInfo, canSummarize) {
     card.replaceChildren();
     const header = document.createElement("header");
     header.textContent = "Save to Memty";
@@ -531,26 +559,51 @@
     const actions = document.createElement("div");
     actions.className = "row";
     const cancel = Object.assign(document.createElement("button"), { textContent: "Cancel" });
-    const save = Object.assign(document.createElement("button"), {
-      textContent: `Save ${rows.filter((r) => r.box.checked).length}`,
-      className: "primary"
+    const save = Object.assign(document.createElement("button"), { className: "primary" });
+    let saving = false;
+    const selectedRows = () => rows.filter((r) => r.box.checked && r.value.value.trim());
+    function recount() {
+      if (saving) return;
+      const count = selectedRows().length;
+      save.textContent = count ? `Save ${count}` : "Select facts to save";
+      save.disabled = count === 0;
+    }
+    rows.forEach((r) => {
+      r.box.addEventListener("change", recount);
+      r.value.addEventListener("input", recount);
     });
-    function recount() { save.textContent = `Save ${rows.filter((r) => r.box.checked).length}`; }
-    rows.forEach((r) => r.box.addEventListener("change", recount));
+    recount();
+    const updateSummary = document.createElement("input");
+    updateSummary.type = "checkbox";
+    const summaryLabel = document.createElement("label");
+    summaryLabel.className = "project";
+    summaryLabel.append(updateSummary, "Refresh local project summary from confirmed public facts");
     actions.append(cancel, save);
     card.append(header, project);
     if (warnings.length) card.append(note);
-    card.append(sourceDetails, list, actions);
+    card.append(sourceDetails, list);
+    if (canSummarize) card.append(summaryLabel);
+    card.append(actions);
     toastEl.hidden = true;
     card.hidden = false;
     rows[0]?.value.focus();
     cancel.onclick = () => { card.hidden = true; };
-    save.onclick = () => busy(save, "Saving…", async () => {
+    save.onclick = async () => {
+      if (saving || save.disabled) return;
+      saving = true;
+      try {
+        await busy(save, "Saving…", saveReviewed);
+      } finally {
+        saving = false;
+        recount();
+      }
+    };
+    async function saveReviewed() {
       const projectName = (projectSelect.value === "__new__" ? customProject.value : projectSelect.value).trim().toLowerCase();
       if (projectName.length > 255 || !/^[a-z0-9][a-z0-9_-]{0,63}(?:\.[a-z0-9][a-z0-9_-]{0,63})*$/.test(projectName)) {
         return toast("Choose a project name such as repo.memty or project.api.");
       }
-      const chosen = rows.filter((r) => r.box.checked && r.value.value.trim())
+      const chosen = selectedRows()
         .map((r) => {
           // An unchanged title keeps its original slot, so several "Note"s never collide.
           const title = r.name.value.trim();
@@ -564,35 +617,38 @@
         used.add(unique);
         fact.slot = unique;
       }
-      if (!chosen.length) return toast("Nothing selected.");
       try {
-        const result = await ask({ type: "save", namespace: projectName, facts: chosen });
+        const result = await ask({ type: "save", namespace: projectName, facts: chosen,
+          ...(updateSummary.checked && { update_summary: true }) });
         card.hidden = true;
         const secretCount = result.secrets ?? result.saved?.filter((s) => s.sensitivity === "SECRET").length ?? 0;
         const secretNote = secretCount > 0 ? ` (${secretCount} stored as secret)` : "";
         const skipped = result.skipped?.length ? ` (${result.skipped.length} skipped: ${result.skipped[0].message})` : "";
-        toast(`Saved ${result.saved.length} fact(s) to ${result.namespace}${secretNote}${skipped}.`);
+        const summaryStatus = result.summary_updated ? " Project summary refreshed."
+          : updateSummary.checked ? " Project summary was not refreshed." : "";
+        toast(`Saved ${result.saved.length} fact(s) to ${result.namespace}${secretNote}${skipped}.${summaryStatus}`);
       } catch (error) {
         toast(error.message, 6000);
       }
-    });
+    }
   }
 
-  async function extractFrom(text, source, button) {
+  async function extractFrom(text, source, button, conversation = false, truncated = false) {
     if (!card.hidden) return toast("Finish or close the open panel first.");
     if (text.length > MAX_SELECTION_CHARS) {
       return toast("That text is too long to review at once. Select a shorter passage and save it in parts.", 6000);
     }
     await busy(button, "…", async () => {
       try {
-        const { facts, warnings = [] } = await ask({ type: "extract", text });
+        const { facts, warnings = [] } = await ask({ type: "extract", text, conversation });
         if (signal.aborted) return;
         if (!card.hidden) return toast("Finish or close the open panel first.");
         if (!facts.length) return toast(warnings.join(" ") || "No clear facts found. Try selecting a shorter, specific passage.", 6000);
         const namespaceInfo = await ask({ type: "namespace-options", hint: text, title: document.title });
         if (signal.aborted) return;
         if (!card.hidden) return toast("Finish or close the open panel first.");
-        review(facts, source, text, warnings, namespaceInfo);
+        const notes = truncated ? ["This chat exceeds the review limit. Some turns were left out.", ...warnings] : warnings;
+        review(facts, source, text, notes, namespaceInfo, conversation);
       } catch (error) {
         toast(error.message, 6000);
       }
@@ -605,9 +661,10 @@
     const selected = selectionText() || savedSelection;
     savedSelection = "";
     if (selected) return extractFrom(selected, "your selection", saveBtn);
-    const answer = latestAnswer();
-    if (!answer) return toast("Select the text you want to remember, then click ＋ Save.");
-    return extractFrom(answer, "the latest answer", saveBtn);
+    if (String(window.getSelection()).trim()) return toast("Select readable text from the chat to review that passage.");
+    const chat = loadedConversation();
+    if (!chat.text) return toast("No readable chat turns found. Select the text you want to review.");
+    return extractFrom(chat.text, "the loaded chat", saveBtn, true, chat.truncated);
   }
 
   // Selection bubble: appears just above the selected text.
@@ -615,16 +672,12 @@
   function updateBubble() {
     clearTimeout(selectionTimer);
     selectionTimer = setTimeout(() => {
-      const selection = window.getSelection();
-      const text = selection && !selection.isCollapsed ? String(selection).trim() : "";
-      const anchor = selection?.anchorNode?.parentElement;
-      if (text.length < MIN_SELECTION || !selection.rangeCount ||
-          anchor?.closest('[contenteditable="true"], textarea')) {
+      const range = selectedRange();
+      if (!range) {
         bubble.hidden = true;
         return;
       }
-      savedSelection = selectionText();
-      const rect = selection.getRangeAt(0).getBoundingClientRect();
+      const rect = range.getBoundingClientRect();
       if (!rect.width && !rect.height) { bubble.hidden = true; return; }
       bubble.hidden = false;
       const top = rect.top > 44 ? rect.top - 38 : rect.bottom + 8;
@@ -638,8 +691,7 @@
   // Capture it before that happens, and discard it when the user clicks elsewhere.
   document.addEventListener("pointerdown", (event) => {
     pressingSave = event.composedPath().includes(saveBtn) || event.composedPath().includes(bubble);
-    if (pressingSave) savedSelection = selectionText() || savedSelection;
-    else savedSelection = "";
+    savedSelection = pressingSave ? selectionText() : "";
   }, { capture: true, signal });
   // Keep focus and the text selection when our buttons are pressed.
   root.addEventListener("mousedown", (event) => {
@@ -658,12 +710,13 @@
   document.addEventListener("mouseup", updateBubble, { capture: true, signal });
   document.addEventListener("keyup", (event) => { if (event.shiftKey) updateBubble(); }, { capture: true, signal });
   document.addEventListener("selectionchange", () => {
-    const selected = selectionText();
-    if (selected) savedSelection = selected;
-    else if (!pressingSave) savedSelection = "";
     if (!bubble.hidden && window.getSelection()?.isCollapsed && !pressingSave) bubble.hidden = true;
   }, { signal });
   document.addEventListener("pointerup", () => { pressingSave = false; }, { capture: true, signal });
+  document.addEventListener("pointercancel", () => {
+    pressingSave = false;
+    savedSelection = "";
+  }, { capture: true, signal });
   function closeCard() {
     pickerRevision += 1;
     card.hidden = true;
